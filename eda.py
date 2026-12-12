@@ -1,66 +1,26 @@
+
 """
-CSE 163 - Exploratory Data Analysis
+CSE 163 - Final Project
+Author: Arnav Shah
 
 Analyze injury patterns in reported New York City
 motor vehicle crashes.
 """
 
-import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
 from scipy.stats import chi2_contingency
 
-
-DATA_FILE = "Motor_Vehicle_Collisions_-_Crashes_20261118.csv"
-INJURY_COLUMN = "NUMBER OF PERSONS INJURED"
-FACTOR_COLUMN = "CONTRIBUTING FACTOR VEHICLE 1"
-
-BOROUGHS = [
-    "BRONX",
-    "BROOKLYN",
-    "MANHATTAN",
-    "QUEENS",
-    "STATEN ISLAND"
-]
-
-
-def get_hour(time):
-    """Return the hour from a crash time."""
-    if pd.isnull(time):
-        return None
-
-    hour = int(time.split(":")[0])
-
-    if 0 <= hour < 24:
-        return hour
-
-    return None
-
-
-def calculate_rates(data, column, categories):
-    """Calculate crash counts and injury percentages."""
-    crash_counts = data.groupby(column).size()
-    injury_counts = data.groupby(column)["injury_crash"].sum()
-
-    results = []
-    table = []
-
-    for category in categories:
-        if category in crash_counts.index:
-            crashes = crash_counts[category]
-            injuries = injury_counts[category]
-            percentage = injuries / crashes * 100
-
-            results.append({
-                column: category,
-                "crashes": crashes,
-                "injury_crashes": injuries,
-                "injury_percent": percentage
-            })
-
-            table.append([crashes - injuries, injuries])
-
-    return pd.DataFrame(results), table
+from data_processing import (
+    INJURY_COLUMN,
+    FACTOR_COLUMN,
+    BOROUGHS,
+    load_data,
+    clean_data,
+    get_factor_data,
+    get_top_factors,
+    calculate_rates
+)
 
 
 def check_chi_square(table, name):
@@ -80,7 +40,7 @@ def check_chi_square(table, name):
         print(name, "- Not enough injury variation")
         return
 
-    chi2, p_value, _, expected = chi2_contingency(table)
+    chi2, p_value, degrees, expected = chi2_contingency(table)
 
     below_five = 0
     minimum_expected = injured + not_injured
@@ -89,6 +49,7 @@ def check_chi_square(table, name):
         for count in row:
             if count < 5:
                 below_five += 1
+
             if count < minimum_expected:
                 minimum_expected = count
 
@@ -98,6 +59,7 @@ def check_chi_square(table, name):
     print("\nChi-square test:", name)
     print("Chi-square:", chi2)
     print("P-value:", p_value)
+    print("Degrees of freedom:", degrees)
     print("Cramer's V:", cramers_v)
     print("Minimum expected count:", minimum_expected)
     print("Expected counts below 5:", below_five)
@@ -106,7 +68,7 @@ def check_chi_square(table, name):
 
 
 def make_graphs(hour_rates, borough_rates, factor_rates):
-    """Create and save the three EDA visualizations."""
+    """Create and save the three crash injury visualizations."""
     sns.set_theme()
 
     sns.relplot(
@@ -120,6 +82,7 @@ def make_graphs(hour_rates, borough_rates, factor_rates):
     plt.xlabel("Hour of Day")
     plt.ylabel("Crashes With Injuries (%)")
     plt.savefig("injuries_by_hour.png", bbox_inches="tight")
+    plt.close()
 
     sns.catplot(
         data=borough_rates,
@@ -133,6 +96,7 @@ def make_graphs(hour_rates, borough_rates, factor_rates):
     plt.ylabel("Crashes With Injuries (%)")
     plt.xticks(rotation=20)
     plt.savefig("injuries_by_borough.png", bbox_inches="tight")
+    plt.close()
 
     sns.catplot(
         data=factor_rates,
@@ -145,12 +109,11 @@ def make_graphs(hour_rates, borough_rates, factor_rates):
     plt.xlabel("Crashes With Injuries (%)")
     plt.ylabel("Contributing Factor")
     plt.savefig("injuries_by_factor.png", bbox_inches="tight")
+    plt.close()
 
 
-def main():
-    """Load the crash data and perform the EDA."""
-    data = pd.read_csv(DATA_FILE)
-
+def summarize_data(data):
+    """Display dataset information and missing values."""
     print("DATASET INFORMATION")
     print("Rows:", len(data))
     print("Columns:", len(data.columns))
@@ -167,70 +130,90 @@ def main():
     print("\nCONTRIBUTING FACTOR COUNTS")
     print(data[FACTOR_COLUMN].value_counts(dropna=False).to_string())
 
-    # Prepare injury status and hour of day.
-    data["hour"] = data["CRASH TIME"].apply(get_hour)
-    data["injury_crash"] = data[INJURY_COLUMN] > 0
+    print("\nCOLLISION ID CHECK")
+    print("Missing IDs:", data["COLLISION_ID"].isnull().sum())
+    print("Unique IDs:", data["COLLISION_ID"].nunique())
 
-    valid = data.dropna(subset=[INJURY_COLUMN])
-    valid = valid[valid[INJURY_COLUMN] >= 0]
 
-    print("\nRows with valid injury counts:", len(valid))
-    print("\nINJURY STATUS COUNTS")
-    print(valid["injury_crash"].value_counts().to_string())
-
-    print("\nHOUR SUMMARY")
-    print(valid["hour"].describe())
-    print("\nCRASH COUNTS BY HOUR")
-    print(valid["hour"].value_counts().sort_index().to_string())
-
-    # Research Question 1: Time of day
-    hour_data = valid.dropna(subset=["hour"])
+def analyze_hours(data):
+    """Analyze injury percentages by hour of day."""
+    hour_data = data.dropna(subset=["hour"])
 
     hour_rates, hour_table = calculate_rates(
         hour_data, "hour", range(24)
     )
 
     print("\nINJURY PERCENTAGE BY HOUR")
-    print(hour_rates)
+    print(hour_rates.to_string(index=False))
     check_chi_square(hour_table, "Hour of Day")
 
-    # Research Question 2: Borough
-    borough_data = valid.dropna(subset=["BOROUGH"])
+    return hour_rates
+
+
+def analyze_boroughs(data):
+    """Analyze injury percentages across the five boroughs."""
+    borough_data = data.dropna(subset=["BOROUGH"])
 
     borough_rates, borough_table = calculate_rates(
         borough_data, "BOROUGH", BOROUGHS
     )
 
     print("\nINJURY PERCENTAGE BY BOROUGH")
-    print(borough_rates)
+    print(borough_rates.to_string(index=False))
+
     print("Crashes excluded from borough comparison:",
-          len(valid) - sum(borough_rates["crashes"]))
+          len(data) - sum(borough_rates["crashes"]))
+
     check_chi_square(borough_table, "Borough")
 
-    # Research Question 3: Contributing factors
-    factor_data = valid.dropna(subset=[FACTOR_COLUMN])
-    factor_data = factor_data[
-        factor_data[FACTOR_COLUMN] != "Unspecified"
-    ]
-    factor_data = factor_data[
-        factor_data[FACTOR_COLUMN] != ""
-    ]
+    return borough_rates
 
-    top_factors = (
-        factor_data[FACTOR_COLUMN].value_counts().head(10).index
-    )
+
+def analyze_factors(data):
+    """Analyze injury percentages for ten common recorded factors."""
+    factor_data = get_factor_data(data)
+    top_factors = get_top_factors(factor_data)
 
     factor_rates, factor_table = calculate_rates(
         factor_data, FACTOR_COLUMN, top_factors
     )
 
     print("\nINJURY PERCENTAGE BY FACTOR")
-    print(factor_rates)
+    print(factor_rates.to_string(index=False))
+
+    print("Crashes included in factor comparison:",
+          sum(factor_rates["crashes"]))
+
     check_chi_square(factor_table, "Contributing Factor")
+
+    return factor_rates
+
+
+def main():
+    """Load the dataset and perform the final project analysis."""
+    data = load_data()
+    summarize_data(data)
+
+    valid = clean_data(data)
+
+    print("\nRows with valid injury counts:", len(valid))
+
+    print("\nINJURY STATUS COUNTS")
+    print(valid["injury_crash"].value_counts().to_string())
+
+    print("\nHOUR SUMMARY")
+    print(valid["hour"].describe())
+
+    print("\nCRASH COUNTS BY HOUR")
+    print(valid["hour"].value_counts().sort_index().to_string())
+
+    hour_rates = analyze_hours(valid)
+    borough_rates = analyze_boroughs(valid)
+    factor_rates = analyze_factors(valid)
 
     make_graphs(hour_rates, borough_rates, factor_rates)
 
-    print("\nEDA completed successfully.")
+    print("\nFinal analysis completed successfully.")
 
 
 if __name__ == "__main__":
